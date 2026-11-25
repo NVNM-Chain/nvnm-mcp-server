@@ -151,7 +151,7 @@ type getRegistriesInput struct {
 	//nolint:lll // descriptive prose for agents
 	Offset *uint64 `json:"offset,omitempty" jsonschema:"Pagination offset for a listing, 0 or greater (default 0). Must be omitted or 0 alongside registry_id."`
 	//nolint:lll // descriptive prose for agents
-	Limit *uint64 `json:"limit,omitempty" jsonschema:"Page size for a listing (default 100; 0 also means the default). Must be omitted or 0 alongside registry_id. Any value works: the server asks the chain for exactly this many rows (in 200-row fetches when larger)."`
+	Limit *uint64 `json:"limit,omitempty" jsonschema:"Page size for a listing (default 100; 0 also means the default). Must be omitted or 0 alongside registry_id. Any value works: the server asks the chain for exactly this many rows (in 100-row fetches when larger)."`
 	//nolint:lll // descriptive prose for agents
 	Key string `json:"key,omitempty" jsonschema:"Cursor for a listing, with or without a name filter. pagination.next_key is present only when that page filled limit and more rows exist. Pass it back with the same limit. The page you get may be the last one and omits next_key; stop when next_key is absent. Cannot be combined with a non-zero offset or registry_id."`
 }
@@ -163,7 +163,8 @@ type getRecordsInput struct {
 	//nolint:lll // descriptive prose for agents
 	Checksum *string `json:"checksum,omitempty" jsonschema:"Content hash to search for, as a hex digest. A leading 0x is accepted and stripped (the chain stores checksums bare-hex)."`
 	Offset   *uint64 `json:"offset,omitempty" jsonschema:"Pagination offset"`
-	Limit    *uint64 `json:"limit,omitempty" jsonschema:"Pagination limit"`
+	//nolint:lll // descriptive prose for agents
+	Limit *uint64 `json:"limit,omitempty" jsonschema:"Page size, at most 100 (default 100). A larger value is served as 100: raise offset by the rows returned for the next page."`
 }
 
 // --- Handlers ---
@@ -301,7 +302,7 @@ const registryCursorLen = 8
 // handleRegistriesListing services the unfiltered branch of
 // anchor_get_registries: it asks the precompile for the caller's window
 // directly -- Offset from the caller, Limit = whatever is still missing,
-// capped at registriesChainPageSize (the most rows the precompile returns per
+// capped at registriesChainPageSize (the most rows the server asks for per
 // call). One round-trip for any limit up to that cap; a larger limit
 // chains pages until it is filled or the table ends. Verified live
 // (2026-09-10, testnet, 4400 registries): Offset is honored, Limit below
@@ -617,19 +618,20 @@ func resolveRegistriesPage(offset, limit *uint64) (resolvedOffset, resolvedLimit
 	return resolvedOffset, resolvedLimit
 }
 
-// registriesChainPageSize is the most rows the precompile returns per
-// registries / registriesByName call: verified live, it hard-caps the page
-// at 200 regardless of the limit requested (limit=500 returned exactly 200
-// rows, silently, no error), so both listing branches fetch in pages of
-// this size and chain fetches to fill a larger limit.
+// registriesChainPageSize is the most rows the server asks the precompile
+// for in one registries, registriesByName or records call. The precompile
+// returns up to 200, but anyone can create rows with every field at its
+// size limit, and 200 of those take about 74M gas to read, more than the
+// 50M reth allows an eth_call by default. Both listings chain calls of
+// this size to fill a larger limit.
 //
 // maxRegistriesChainPages is a safety backstop against an unbounded or
 // misbehaving chain, not an expected limit: at registriesChainPageSize per
 // fetch it serves a window of up to 10,000 rows in one call. A window cut
 // short by it is reported as a lower-bound total, never as a complete page.
 const (
-	registriesChainPageSize = 200
-	maxRegistriesChainPages = 50
+	registriesChainPageSize = 100
+	maxRegistriesChainPages = 100
 )
 
 // latestRegistryID returns the highest currently-assigned registry ID via
@@ -685,7 +687,7 @@ func makeGetRecordsHandler(
 				r.Pagination.Offset = *input.Offset
 			}
 			if input.Limit != nil {
-				r.Pagination.Limit = *input.Limit
+				r.Pagination.Limit = min(*input.Limit, registriesChainPageSize)
 			}
 		}
 
