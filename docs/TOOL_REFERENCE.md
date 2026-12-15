@@ -1135,7 +1135,7 @@ Flexibly query anchored records. Supports multiple lookup modes:
 4. **All latest records in a registry:** `registry_id` (with optional pagination)
 5. **All records matching a checksum across registries:** `checksum`
 
-At least one of `registry_id` or `checksum` is **required**. There is no "list every record on the chain" mode; a call with neither is rejected.
+At least one of `registry_id` or `checksum` is **required**. There is no "list every record on the chain" mode; a call with neither is rejected, and `registry_id` `0` counts as no registry.
 
 ### Input Parameters
 

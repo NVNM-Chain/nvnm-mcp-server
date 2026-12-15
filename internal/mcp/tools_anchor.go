@@ -668,8 +668,10 @@ func makeGetRecordsHandler(
 		// neither, the precompile lists the first N records of the entire
 		// chain -- 140 KB for the default page on the populated testnet and
 		// not something any agent flow needs (directory review 2026-09-15,
-		// M-3). Fail fast with the two valid entry points.
-		if input.RegistryID == nil && (input.Checksum == nil || *input.Checksum == "") {
+		// M-3). Fail fast with the two valid entry points. Registry ids start
+		// at 1, so registry_id 0 names no registry.
+		noRegistry := input.RegistryID == nil || *input.RegistryID == 0
+		if noRegistry && (input.Checksum == nil || *input.Checksum == "") {
 			return nil, recordsOutput{}, fmt.Errorf(
 				"provide registry_id (optionally with record_id / index) or checksum: "+
 					"anchor_get_records does not list every record on the chain: %w",

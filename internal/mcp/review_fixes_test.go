@@ -281,6 +281,7 @@ func TestHandler_GetRecords_RequiresRegistryOrChecksum(t *testing.T) {
 		"record_id only":      {RecordID: u64p(1)},
 		"index only":          {Index: u64p(1)},
 		"record_id and index": {RecordID: u64p(1), Index: u64p(1)},
+		"registry_id 0":       {RegistryID: u64p(0)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, _, err := handler(ctx, nil, in)
@@ -300,6 +301,7 @@ func TestHandler_GetRecords_RequiresRegistryOrChecksum(t *testing.T) {
 		"checksum only":       {Checksum: &digest},
 		"registry + checksum": {RegistryID: u64p(1), Checksum: &digest},
 		"registry + record":   {RegistryID: u64p(1), RecordID: u64p(1)},
+		"zero id + checksum":  {RegistryID: u64p(0), Checksum: &digest},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, _, err := handler(ctx, nil, in); err != nil {
