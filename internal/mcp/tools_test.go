@@ -163,6 +163,8 @@ type mockAnchor struct {
 	// prepare method so a handler wired to the wrong Prepare* still fails.
 	unsignedTxByMethod map[string]*anchor.UnsignedTransaction
 	returnErr          error
+	// lastRecordsReq records the most recent GetRecords request.
+	lastRecordsReq anchor.GetRecordsRequest
 }
 
 func (m *mockAnchor) Info() anchor.PrecompileInfo { return m.info }
@@ -319,7 +321,8 @@ func chainCursor(index uint64) string {
 	return anchor.EncodeCursor(b)
 }
 
-func (m *mockAnchor) GetRecords(_ context.Context, _ anchor.GetRecordsRequest) (*anchor.GetRecordsResponse, error) {
+func (m *mockAnchor) GetRecords(_ context.Context, req anchor.GetRecordsRequest) (*anchor.GetRecordsResponse, error) {
+	m.lastRecordsReq = req
 	return m.records, m.returnErr
 }
 
@@ -1557,17 +1560,19 @@ func TestHandler_GetRegistries_ByName_ChainsFetchesPastPageCap(t *testing.T) {
 		t.Fatalf("by-name calls = %d, want 2", len(m.byNameReqs))
 	}
 	second := m.byNameReqs[1].Pagination
-	// The first page ended on registry id 206 (offset 5, then 200 rows:
-	// ids 6..205). The chain's next_key resumes there; offset stays 0.
-	wantKey := mustCursorBytes(t, chainCursor(206))
+	// The first page took a full chain page after offset 5 (ids 6 and up).
+	// The chain's next_key resumes at the id after it; offset stays 0.
+	next := uint64(registriesChainPageSize + 6)
+	wantKey := mustCursorBytes(t, chainCursor(next))
 	if second.Offset != 0 || second.Limit != 100 || !bytes.Equal(second.Key, wantKey) {
-		t.Errorf("second fetch = %+v, want key=cursor(206) offset 0 limit 100", second)
+		t.Errorf("second fetch = %+v, want key=cursor(%d) offset 0 limit 100", second, next)
 	}
 }
 
 // TestHandler_GetRegistries_ByName_StopsAtFetchBackstop proves a chain that
 // keeps answering full pages cannot hold the request open: the walk stops at
-// maxRegistriesChainPages and reports the total as a lower bound.
+// maxRegistriesChainPages, after 10,000 rows, and reports the total as a
+// lower bound.
 func TestHandler_GetRegistries_ByName_StopsAtFetchBackstop(t *testing.T) {
 	m := &mockAnchor{byNameFn: func(req anchor.GetRegistriesByNameRequest) (*anchor.GetRegistriesResponse, error) {
 		return &anchor.GetRegistriesResponse{Registries: make([]anchor.Registry, req.Pagination.Limit)}, nil
@@ -1582,6 +1587,9 @@ func TestHandler_GetRegistries_ByName_StopsAtFetchBackstop(t *testing.T) {
 	}
 	if len(m.byNameReqs) != maxRegistriesChainPages {
 		t.Errorf("by-name calls = %d, want %d", len(m.byNameReqs), maxRegistriesChainPages)
+	}
+	if len(out.Registries) < 10_000 {
+		t.Errorf("served %d rows, want 10,000", len(out.Registries))
 	}
 	if !out.TotalIsLowerBound || !out.NameMatchTruncated {
 		t.Error("want total flagged as a lower bound after the backstop")
@@ -1923,6 +1931,36 @@ func TestHandler_GetRecords_WithPagination(t *testing.T) {
 	}
 	if out.Pagination.Total != 0 {
 		t.Errorf("Total = %d, want 0", out.Pagination.Total)
+	}
+}
+
+// TestHandler_GetRecords_AsksForAtMostOneChainPage proves a larger limit is
+// served as one chain page.
+func TestHandler_GetRecords_AsksForAtMostOneChainPage(t *testing.T) {
+	m := &mockAnchor{records: &anchor.GetRecordsResponse{Pagination: &anchor.PageResponse{}}}
+	handler := makeGetRecordsHandler(m)
+
+	checksum := "abc"
+	for _, tc := range []struct{ limit, want uint64 }{
+		{limit: 10, want: 10},
+		{limit: registriesChainPageSize + 1, want: registriesChainPageSize},
+	} {
+		if _, _, err := handler(ctx, nil, getRecordsInput{Checksum: &checksum, Limit: &tc.limit}); err != nil {
+			t.Fatalf("limit %d: unexpected error: %v", tc.limit, err)
+		}
+		if got := m.lastRecordsReq.Pagination.Limit; got != tc.want {
+			t.Errorf("limit %d: asked the chain for %d rows, want %d", tc.limit, got, tc.want)
+		}
+	}
+}
+
+// TestRegistriesChainPageSize_FitsEthCallGasCap pins the chain page to what
+// one eth_call can read.
+func TestRegistriesChainPageSize_FitsEthCallGasCap(t *testing.T) {
+	const rowGasAtFieldLimits, ethCallGasCap = 351_260, 50_000_000 // measured; reth's default
+	if gas := registriesChainPageSize * rowGasAtFieldLimits; gas >= ethCallGasCap {
+		t.Errorf("a page of %d rows can cost %d gas, past the %d eth_call cap",
+			registriesChainPageSize, gas, ethCallGasCap)
 	}
 }
 

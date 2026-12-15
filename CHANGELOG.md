@@ -11,6 +11,12 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Security
 
+- **Anchor reads fetch at most 100 rows per chain call**, so a listing over
+  registries or records with every field at its size limit no longer fails.
+  `anchor_get_registries` still returns any `limit`; `anchor_get_records`
+  returns at most 100 rows.
+- **`anchor_get_records` rejects `registry_id` `0` without a `checksum`.**
+  It used to list every record on the chain.
 - Bumped the Go toolchain to 1.26.10 (`go.mod` directive, Dockerfile base
   image `golang:1.26.10-alpine` + digest, and `GOTOOLCHAIN`),
   `golang.org/x/net` to v0.60.0, and the OpenTelemetry modules to
